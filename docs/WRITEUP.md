@@ -1,6 +1,7 @@
 # Building a 31B SWE Agent From Scratch — Our Engineering Journey, the Flaws We Hit, and How We Fixed Them
 
 **Competition**: [Google — The Gemma 4 Developer Agent Competition](https://www.kaggle.com/competitions/gemma-4-developer-agent) (`gemma-4-developer-agent`)  
+**Kaggle Paper Track Writeup**: [Paper Track Submission](https://kaggle.com/competitions/gemma-4-developer-agent-paper/writeups/new-writeup-1794504315123)  
 **Runtime**: `gemma-4-31b-it-qat-w4a16-ct` on 4× NVIDIA L4 (offline vLLM, `--tool-call-parser gemma4`, `--reasoning-parser gemma4`)  
 **Final Architecture**: `G41` (`b2_d3g6_critic_lora_6m`) — 3-stage `SequentialAgent` with edit-isolated LoRA  
 *(Final private leaderboard results will be added once Kaggle finalizes evaluation.)*
