@@ -1,0 +1,8 @@
+name: swe_baseline_agent
+agent_class: SequentialAgent
+description: Locate, vote on the fix, apply the consensus, verify and submit.
+sub_agents:
+  - config_path: sub_agents/locate.yaml
+  - config_path: sub_agents/council.yaml
+  - config_path: sub_agents/apply.yaml
+  - config_path: sub_agents/verify.yaml

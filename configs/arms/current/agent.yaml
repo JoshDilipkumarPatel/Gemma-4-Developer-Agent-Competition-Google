@@ -1,0 +1,7 @@
+name: swe_baseline_agent
+agent_class: SequentialAgent
+description: Locate the file and its source, edit it, then run one targeted test and submit.
+sub_agents:
+  - config_path: sub_agents/locate.yaml
+  - config_path: sub_agents/edit.yaml
+  - config_path: sub_agents/verify.yaml

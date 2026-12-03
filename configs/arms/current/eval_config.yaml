@@ -1,0 +1,21 @@
+# Per-task budget overrides, read by scripts/inference.py via load_submission_eval_config().
+# HARNESS_README 7.1: these are PARTICIPANT-SET. The swegemma defaults are 60 minutes /
+# 100 calls / 500 turns; the sample submission uses 1 minute / 10 calls / 50 turns.
+#
+# WHY WE KEEP A TIGHT CAP ON PURPOSE.
+#
+# A budget is a CAP, not a reservation, so raising it costs nothing on an easy task - which
+# is exactly why raising it would prove nothing. The graded run may use its own budget, and
+# a submission that only works with a generous ceiling has not been tested.
+#
+# So the target is: finish comfortably inside 4.5 minutes and 30 calls. The architecture
+# does that in three calls - skill, edit, submit - because the skill hands over the source
+# instead of making the agent page through a 2,666-line file at 150 lines per read.
+#
+# If a task cannot finish here, that is a real signal about the agent loop and worth
+# knowing, not something to paper over with a bigger number.
+evaluation:
+  timeout_seconds: 300     # single command timeout; 300 is the harness maximum
+  max_tool_calls: 30       # tight on purpose - finish inside it, do not raise it
+  max_time_minutes: 4.5    # tight on purpose
+  max_turns: 60            # tight on purpose

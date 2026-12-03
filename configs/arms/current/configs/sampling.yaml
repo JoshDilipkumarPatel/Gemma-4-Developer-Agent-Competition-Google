@@ -1,0 +1,10 @@
+# Base config. Every sub-agent overrides this with its own stage file, so this is the
+# fallback only. The vLLM OpenAI endpoint silently discards the ADK reasoning-effort
+# field, so it is deliberately absent here (HARNESS_README 147-149).
+temperature: 0.2
+top_p: 0.95
+top_k: 64
+max_output_tokens: 16384
+thinking_config:
+  thinking_budget: 4096
+  include_thoughts: true

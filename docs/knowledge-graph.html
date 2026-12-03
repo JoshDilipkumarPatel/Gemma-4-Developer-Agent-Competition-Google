@@ -1,0 +1,122 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  .wrap{display:flex;flex-direction:column;gap:10px}
+  .bar{display:flex;flex-wrap:wrap;gap:6px;font-size:12px}
+  .chip{border:1px solid var(--border);border-radius:999px;padding:2px 10px;cursor:pointer;user-select:none;color:var(--muted-foreground)}
+  .chip.on{color:var(--foreground);border-color:var(--accent)}
+  svg{width:100%;display:block}
+  .node rect{stroke:var(--border);stroke-width:1;fill:var(--card);rx:6}
+  .node text{font-size:11px;fill:var(--foreground);pointer-events:none}
+  .node.dim{opacity:.18}
+  .node.sel rect{stroke:var(--accent);stroke-width:2}
+  .edge{stroke:var(--muted-foreground);stroke-opacity:.35;fill:none}
+  .edge.hot{stroke:var(--accent);stroke-opacity:1;stroke-width:1.6}
+  .edge.dim{stroke-opacity:.05}
+  .glabel{font-size:10px;fill:var(--muted-foreground);text-transform:uppercase;letter-spacing:.06em}
+  .info{border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:13px;min-height:64px;background:var(--card)}
+  .info b{color:var(--foreground)} .info .m{color:var(--muted-foreground)}
+  .tag{display:inline-block;font-size:10px;border:1px solid var(--border);border-radius:4px;padding:0 4px;margin-left:6px;color:var(--muted-foreground)}
+</style></head><body>
+<div class="wrap">
+  <div class="bar" id="bar"></div>
+  <svg id="g"></svg>
+  <div class="info" id="info"><span class="m">Click a node to see what it is, the evidence, and what it connects to. Click a group chip to show only that group.</span></div>
+</div>
+<script>
+const G = [
+ ["constraint","Constraints"],["grader","Grader"],["engine","Engine"],["agent","Agent levers"],
+ ["data","Data"],["instrument","Local instrument"],["arm","Arms"],["outcome","Outcome"]];
+const N = {
+ // outcome
+ score:["outcome","Public score","resolved / ~60 public tasks. 1 task ≈ 0.017. 0.17 ≈ 10, top 0.24 ≈ 14. SD of a re-draw 1.4–1.8 tasks.","P"],
+ resolved:["outcome","Resolved task","pytest exit 0, passed > 0, no failures, no required test skipped.","D"],
+ // constraints
+ wall:["constraint","12 h wall","All hidden tasks, setup included. 720 min.","D"],
+ cap:["constraint","Per-task cap","Set in eval_config. 120 × (cap + 0.5) must fit 720. Local 4.5, submit 6, never 8.","D"],
+ ctx:["constraint","32k context","Prompt + thinking + output + history.","D"],
+ compact:["constraint","Compaction 14,336","Every 15 events. Old tool results disappear; the agent re-reads files.","M"],
+ queue:["constraint","1 pending submission","~1 per day. Queues 20+ h. ≈ 10 slots left.","P"],
+ // grader
+ extract:["grader","Patch extraction","submit_patch, else git add -N . && git diff. Missing submit is not a zero.","D"],
+ strip:["grader","Protected-file strip","tests/, test_*.py, conftest.py, pytest.ini, pyproject… removed before grading.","D"],
+ apply:["grader","4-pass apply","git apply, -3, whitespace, --recount, -p0, patch.","D"],
+ hidden:["grader","Hidden tests","test_patch applied on a clean snapshot. Assert exact names, messages, codes.","D"],
+ // engine
+ spc:["engine","22 s / call","Median on 31B int4, 4×L4. 4.5 min ≈ 10–12 calls. THE bottleneck.","M"],
+ think:["engine","Thinking","Off: 23/129 vs 48. 2048 vs 4096 = inside noise. Summaries off: −16.","P"],
+ ptok:["engine","Prompt tokens","Re-read on every call. Raises s/call.","H"],
+ calls:["engine","Calls per task","50→25 cost 14 tasks of 129.","P"],
+ // agent levers
+ prompt:["agent","Prompt rules","Contract copy, edit by call 12, docs_src route, fix-shape prior.","M"],
+ tools:["agent","Tool set","0.17 tree: 10 tools. write_file needed for 11 tasks.","M"],
+ graphT:["agent","Graph tools","search_similar_code used 0/20 tasks; 21/21 empty in a public run.","P"],
+ skill:["agent","Skill (repo-scout)","23 KB output ≈ 6k tokens. G31 = 0.08.","M"],
+ lora:["agent","LoRA adapter","base == adapter on 20 tasks. G24 = 0.12.","M"],
+ multi:["agent","Multi-agent","D3, G18–G20: same 5 canaries as one agent. Extra turns.","M"],
+ edits:["agent","Edits made","10/20 traced tasks never called edit_file. Gate for resolved.","M"],
+ // data
+ tasks:["data","129 public tasks","fastapi 67, rich 48, requests 13, httpx 1. hints empty.","D"],
+ small:["data","Small fixes","43 ≤ 5 lines, 81 ≤ 20, 91 single file, 0 pure insertions in sample.","M"],
+ docs:["data","docs_src tasks","15 gold patches. 0 nodes in the graph.","M"],
+ newf:["data","New-file tasks","11 gold patches create a file.","M"],
+ graph:["data","Code graph","calls-only edges. 41% (rich) – 77% (fastapi) tests.* nodes.","M"],
+ // instrument
+ shims:["instrument","imp + telnetlib shims","Missing in the kernel → fastapi collection errors. Fix: CELL-140.","M"],
+ srcl:["instrument","src/ layout","requests: local pytest tests the installed package, not the patch.","P"],
+ screen:["instrument","10-task SCREEN","5 canaries + 5. Cannot see a 1-task effect.","M"],
+ cohort:["instrument","35-task COHORT","Stratified. Decides arms locally. Rejects only.","M"],
+ controls:["instrument","Gold + empty controls","Which tasks CAN resolve locally; which resolve with nothing.","M"],
+ // arms
+ a017:["arm","0.17 tree","57078077. 10 tools, analyzer, 20 calls, 8 min. Our base.","M"],
+ g24:["arm","G24","edit_lora r8, 4.5 min → 0.12.","M"],
+ d3:["arm","D3","locate→edit→verify + skill. Local 5/10. Not graded.","M"],
+ g31:["arm","G31","repo-scout, 28 calls, 8 min → 0.08.","M"],
+ g33:["arm","G33","Local '7/10' = 5 resolved + 2 gold-match. Not graded.","M"],
+ g37:["arm","G37","0.17 body + 6 fixes. Pending 58622886.","M"],
+};
+const E = [
+ ["resolved","score"],["hidden","resolved"],["apply","hidden"],["strip","apply"],["extract","strip"],
+ ["edits","extract"],["prompt","edits"],["calls","edits"],["spc","calls"],["think","spc"],["ptok","spc"],
+ ["skill","ptok"],["skill","compact"],["compact","calls"],["ctx","compact"],["cap","calls"],["wall","cap"],
+ ["queue","score"],["prompt","hidden"],["tools","newf"],["prompt","docs"],["small","prompt"],
+ ["graph","graphT"],["docs","graph"],["graphT","ptok"],["tasks","small"],["tasks","docs"],["tasks","newf"],
+ ["think","resolved"],["multi","calls"],["lora","edits"],
+ ["shims","cohort"],["srcl","cohort"],["controls","cohort"],["screen","cohort"],["cohort","a017"],
+ ["a017","g24"],["a017","d3"],["d3","g31"],["g31","g33"],["a017","g37"],
+ ["skill","g31"],["lora","g24"],["multi","d3"],["prompt","g37"],["calls","g37"],["cap","g37"],
+];
+const svg=document.getElementById("g"), info=document.getElementById("info"), bar=document.getElementById("bar");
+let active=null, sel=null;
+G.forEach(([k,l])=>{const c=document.createElement("span");c.className="chip on";c.textContent=l;c.onclick=()=>{active=active===k?null:k;[...bar.children].forEach((x,i)=>x.classList.toggle("on",!active||G[i][0]===active));draw();};bar.appendChild(c);});
+function draw(){
+  const W=svg.clientWidth||900, cols=G.length, colW=W/cols, bw=Math.min(colW-10,128), bh=34, gap=10, top=24;
+  const pos={}; let maxH=0;
+  G.forEach(([k],ci)=>{const ids=Object.keys(N).filter(id=>N[id][0]===k);
+    ids.forEach((id,ri)=>{pos[id]={x:ci*colW+(colW-bw)/2,y:top+ri*(bh+gap)};});
+    maxH=Math.max(maxH,top+ids.length*(bh+gap));});
+  svg.setAttribute("height",maxH+8); svg.innerHTML="";
+  G.forEach(([k,l],ci)=>{const t=document.createElementNS("http://www.w3.org/2000/svg","text");t.setAttribute("x",ci*colW+colW/2);t.setAttribute("y",12);t.setAttribute("text-anchor","middle");t.setAttribute("class","glabel");t.textContent=colW<90?l.split(" ")[0]:l;svg.appendChild(t);});
+  const vis=id=>!active||N[id][0]===active||(sel&&(id===sel||E.some(([a,b])=>(a===sel&&b===id)||(b===sel&&a===id))));
+  E.forEach(([a,b])=>{const p=pos[a],q=pos[b];const x1=p.x+bw,y1=p.y+bh/2,x2=q.x,y2=q.y+bh/2;
+    const sx=x1<x2?x1:p.x, ex=x1<x2?x2:q.x+bw; const mx=(sx+ex)/2;
+    const path=document.createElementNS("http://www.w3.org/2000/svg","path");
+    path.setAttribute("d",`M${sx},${y1} C${mx},${y1} ${mx},${y2} ${ex},${y2}`);
+    let c="edge"; if(sel&&(a===sel||b===sel))c+=" hot"; else if(sel||(active&&!(vis(a)&&vis(b))))c+=" dim";
+    path.setAttribute("class",c); svg.appendChild(path);});
+  Object.keys(N).forEach(id=>{const p=pos[id];const g=document.createElementNS("http://www.w3.org/2000/svg","g");
+    g.setAttribute("class","node"+(vis(id)?"":" dim")+(sel===id?" sel":"")); g.style.cursor="pointer";
+    const r=document.createElementNS("http://www.w3.org/2000/svg","rect");r.setAttribute("x",p.x);r.setAttribute("y",p.y);r.setAttribute("width",bw);r.setAttribute("height",bh);r.setAttribute("rx",6);
+    const t=document.createElementNS("http://www.w3.org/2000/svg","text");t.setAttribute("x",p.x+bw/2);t.setAttribute("y",p.y+bh/2+4);t.setAttribute("text-anchor","middle");
+    let lab=N[id][1]; const maxc=Math.floor(bw/6.2); if(lab.length>maxc)lab=lab.slice(0,maxc-1)+"…"; t.textContent=lab;
+    g.appendChild(r);g.appendChild(t); g.onclick=()=>{sel=sel===id?null:id;show();draw();}; svg.appendChild(g);});
+}
+function show(){
+  if(!sel){info.innerHTML='<span class="m">Click a node to see what it is, the evidence, and what it connects to.</span>';return;}
+  const [grp,l,d,tag]=N[sel]; const tagName={M:"measured",D:"data",P:"public",H:"hypothesis"}[tag];
+  const out=E.filter(e=>e[0]===sel).map(e=>N[e[1]][1]), inn=E.filter(e=>e[1]===sel).map(e=>N[e[0]][1]);
+  info.innerHTML=`<b>${l}</b><span class="tag">${tagName}</span><div style="margin:4px 0 6px">${d}</div>`+
+   (inn.length?`<div class="m">caused by: ${inn.join(" · ")}</div>`:"")+(out.length?`<div class="m">affects: ${out.join(" · ")}</div>`:"");
+}
+draw(); new ResizeObserver(draw).observe(svg);
+</script></body></html>

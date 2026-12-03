@@ -1,0 +1,39 @@
+# Python / Test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Large datasets, model weights, and submission archives (GitHub 100 MB limit)
+data/
+submissions/
+OLD/
+*.zip
+*.tar.gz
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+*.whl
+*.parquet
+*.jsonl
+*.sqlite
+*.db
+
+# Local builds & logs
+build_*/
+dist/
+*.egg-info/
+*.log
+
+# Credentials & environment secrets
+.env
+.env.*
+kaggle.json
+*credentials*

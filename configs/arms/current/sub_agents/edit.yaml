@@ -1,0 +1,12 @@
+name: edit_agent
+description: Diagnoses the defect in the named code, then edits it minimally.
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include ../prompts/edit.md
+output_key: edit_report
+disallow_transfer_to_parent: true
+disallow_transfer_to_peers: true
+tools:
+  - run_command
+  - get_code_neighbors
+  - edit_file
+generate_content_config: !include ../configs/sampling-edit.yaml

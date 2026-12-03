@@ -1,0 +1,11 @@
+name: locate_agent
+description: Finds the file, the symbol and the code to change. Two single-shot lookups, never edits.
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include ../prompts/locate.md
+output_key: locate_report
+disallow_transfer_to_parent: true
+disallow_transfer_to_peers: true
+tools:
+  - search_similar_code
+  - get_code_neighbors
+generate_content_config: !include ../configs/sampling-locate.yaml

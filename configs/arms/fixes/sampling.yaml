@@ -1,0 +1,13 @@
+# CORRECTED configs/sampling.yaml — matches the official sample_submission exactly
+# (kaggle_raw/sample_submission/configs/sampling.yaml), plus your top_k.
+#
+# Removed : thinking_level (README 2.4: omit on vLLM/OpenAI, especially with LoRA)
+# Raised  : max_output_tokens 8192 -> 16384 ; thinking_budget 2048 -> 4096
+#           README gotcha #1 pairs 4096/16384 specifically to avoid <|tool_call> truncation.
+temperature: 0.2
+top_p: 0.95
+top_k: 64
+max_output_tokens: 16384
+thinking_config:
+  thinking_budget: 4096
+  include_thoughts: true

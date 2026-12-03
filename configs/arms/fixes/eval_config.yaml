@@ -1,0 +1,9 @@
+# Your original eval_config.yaml had: 120s / 30 calls / 5.0 min / 60 turns.
+# Your system prompt promised "at most 20 tool calls and 8 minutes" - the harness enforces
+# THIS file, so the prompt over-promised time it never gets. Pick one pair and state it in the prompt.
+# The 5.0 min cap is well chosen: scored budget is 43,200s / ~120 tasks = 360s = 6.0 min max.
+evaluation:
+  timeout_seconds: 120
+  max_tool_calls: 30
+  max_time_minutes: 5.0
+  max_turns: 60

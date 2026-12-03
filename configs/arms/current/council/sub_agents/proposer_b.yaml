@@ -1,0 +1,8 @@
+name: proposer_b
+description: One independent proposal for the fix. No tools, no file access.
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include ../prompts/propose.md
+output_key: proposal_b
+disallow_transfer_to_parent: true
+disallow_transfer_to_peers: true
+generate_content_config: !include ../configs/sampling-propose-b.yaml

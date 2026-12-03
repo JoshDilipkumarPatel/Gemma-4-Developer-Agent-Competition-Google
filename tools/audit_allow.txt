@@ -1,0 +1,5 @@
+# Findings accepted on record. Each line: <notebook filename> :: <substring> :: <reason>
+#
+# Only frozen original cells belong here. A cell I wrote has no business being allowed.
+
+final-gamma-4.ipynb :: the panel cohort is not the nine measurable tasks :: original Cell 67 is frozen (TASK_IDS = ["rich_3882"]); Cell 67B runs the nine measurable tasks and supersedes it

@@ -1,0 +1,7 @@
+name: edit_council
+description: Three parallel proposers. They cannot act, only propose.
+agent_class: ParallelAgent
+sub_agents:
+  - config_path: proposer_a.yaml
+  - config_path: proposer_b.yaml
+  - config_path: proposer_c.yaml

@@ -1,0 +1,11 @@
+name: apply_agent
+description: Reads the three proposals, takes the consensus, applies it.
+model: gemma-4-31b-it-qat-w4a16-ct
+instruction: !include ../prompts/apply.md
+output_key: edit_report
+disallow_transfer_to_parent: true
+disallow_transfer_to_peers: true
+tools:
+  - run_command
+  - edit_file
+generate_content_config: !include ../configs/sampling-edit.yaml
