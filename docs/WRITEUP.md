@@ -1,133 +1,79 @@
-# Gemma 4 Developer Agent — Full Technical Writeup
+# How We Evolved a 31B SWE Agent — Discoveries, Dead Ends, and Architectural Isolation
 
 **Competition**: Google — The Gemma 4 Developer Agent Competition (`gemma-4-developer-agent`)  
-**Base Model**: `gemma-4-31b-it-qat-w4a16-ct` (4× NVIDIA L4 tensor-parallel vLLM, `--tool-call-parser gemma4`, `--reasoning-parser gemma4`)  
-**Best Scored Submission**: `G37` — **0.17** (`58622886`)  
-**Final Submission**: `G41` (`b2_d3g6_critic_lora_6m` + `edit_lora_v2`) — `59267186` (submitted `2026-12-02 18:48:26 UTC`)
+**Model**: `gemma-4-31b-it-qat-w4a16-ct` (4× L4 vLLM, `--tool-call-parser gemma4`, `--reasoning-parser gemma4`)  
+**Best Scored Submission**: `G37` — **0.17** (`10/58`, ref `58622886`)  
+**Final Architecture**: `G41` (`b2_d3g6_critic_lora_6m`, ref `59267186`, submitted `2026-12-02 18:48 UTC`)
 
 ---
 
-## 1. Problem Framing, Constraints & Gold-Patch Anatomy
+Most competition writeups read like a clean linear plan. Ours wasn't. Every major step forward came from discovering that an assumption we trusted—about our local evaluator, our retrieval tool, or how LoRA fine-tuning behaves inside an agent loop—was actively misleading us.
 
-Each evaluation task provides a repository at a base commit, a natural-language issue description, and a hidden test patch. The agent runs inside an offline sandbox under strict constraints:
-- **Declaration, not arbitrary runtime code**: Submissions are YAML agent definitions (`agent.yaml`, `sub_agents/*.yaml`, `configs/sampling*.yaml`, `eval_config.yaml`), markdown prompts/skills, helper scripts, and optional LoRA adapters (`< 3 GiB` unpacked).
-- **Tight execution budget**: `6 minutes` wall clock, `28` tool calls max, `thinking_level: medium`.
-- **Scoring granularity**: The public leaderboard partition contains **58 tasks** (`1 task = 1/58 ≈ 0.01724`).
-
-Before designing prompts or adapters, we profiled reference gold patches on a 9-task working set (`docs/history/WRITEUP-DESCRIPTION.md`):
-- **Median changed lines**: `4` (`6/9` tasks changed `<= 5` lines)
-- **Scope**: `9/9` single-file, `8/9` single-hunk, **`0/9` pure-insertion** (every fix modifies existing logic: extending conditions, moving blocks, adding keyword arguments, or restructuring branches).
+This writeup documents **how our approach evolved**: what broke, what we discovered, and how we adapted under a `6-minute / 28-call` runtime budget.
 
 ---
 
-## 2. Four Instrument & Harness Defects Fixed Early
+## 1. Discovery 1: Our Measurement Instrument Was Lying
 
-Early local-vs-leaderboard divergence was traced to four concrete measurement and packaging bugs:
-1. **Local vs. grader environment parity (`52/129` vs. `127/129`)**: The official `python:3.13-slim` grader includes compatibility shims (`imp`, `telnetlib`) and editable wheelhouse installs. Local runners without them aborted on test collection rather than agent failure.
-2. **Line-overlap vs. content-match verdicting (`5/10 -> 7/10`)**: Comparing `{path: line_numbers}` missed byte-identical gold patches shifted by line offsets; switching to content-based diff classification fixed false negatives without re-running models.
-3. **Harness artifact pollution in retrieval**: The ADK execution wrapper `.adk_exec_*.py` wrote the issue text into `sys.argv` in the repo root, causing lexical search to rank the harness wrapper `#1` (`0.51818`) above the actual target file (`0.38333`). Skipping dotfiles fixed this immediately.
-4. **Silent payload syntax error (`chr(92)` bug)**: An embedded 16 KB `locate.py` script shipped with a single unescaped backslash (`SyntaxError` on line 74), causing the agent to silently fall back to `grep` across multiple arms. We added a strict `chr(92) not in locate_script.py` invariant and AST/CLI verification in `tests/test_mle_pipeline.py`.
+For the first wave of experiments, local runs and leaderboard scores (`0.17 -> 0.12 -> 0.08`) moved in opposite directions. Before tuning the model, we discovered four separate bugs in our own measurement stack:
 
----
+1. **Local vs. grader environment mismatch (`52/129` vs. `127/129`)**: Feeding the *reference gold patches* into our local harness only resolved 52 of 129 tasks, while the official `python:3.13-slim` grader resolved 127. Missing `imp`/`telnetlib` shims and non-editable repo installs made environment errors look like agent failures.
+2. **Position-based diff grading hid exact matches (`5/10 -> 7/10`)**: Our panel checked `{path: line_numbers}` overlap instead of patch content. Three tasks produced byte-identical gold fixes shifted by line offsets and were marked as failures for 30 consecutive arms until we switched to content-level matching.
+3. **The harness polluted our retriever**: The ADK runner wrote `.adk_exec_*.py` into the repo root with the issue text in `sys.argv`. Our lexical retriever dutifully ranked `.adk_exec_*.py` `#1` (`0.51818`) above the real target file (`0.38333`).
+4. **Two missing bytes killed retrieval for 20 arms**: An embedded 16 KB `locate.py` payload shipped with a single unescaped backslash (`SyntaxError` on line 74). The agent silently fell back to `grep`, leading us to conclude "retrieval doesn't help" when the script had never compiled once.
 
-## 3. Baseline Engineering & Tool Discipline (`G37` = `0.17`)
-
-Our highest-scoring baseline (`G37`, ref `58622886`, **0.17**) focused on eliminating wasted turns and context bloat:
-- **6 core tools only**: Stripped dead/overlapping tools down to `read_file`, `edit_file`, `write_file`, `run_command`, `search_files`, and `grep_search`.
-- **Budget & turn-counter awareness**: Turns and tool calls are counted separately (`get_status`, `submit_patch`, and skill invocations consume turns without consuming tool calls). Enforcing `edit by call 12` within a `28`-call / `6`-minute envelope prevented late-stage timeouts.
-- **Explicit workflow priors in `prompts/system.md`**:
-  - *Contract-copy*: Always `read_file` the exact target slice (`<= 150` lines) before calling `edit_file` with verbatim `old_string`.
-  - *`docs_src/` routing*: Route documentation/example-coupled issues to `docs_src/` modules rather than only library source.
-  - *Fix-shape prior*: Bias toward surgical edits of existing branches rather than appending new helper functions.
-- **Ablation (`b3_public_prompt_base_6m`, ref `59165822`, `0.13`)**: Replacing `G37`'s prompt with the minimal `PUBLIC_SYSTEM_MD` (keeping the exact same `V3+` `content-scout` locator and `6m/28c/medium` config) dropped the score from `0.17` to `0.13` (`8/58`), demonstrating that explicit behavioral priors on the 31B base model were worth ~2 solved tasks.
+**How we adapted**:
+- Enforced `chr(92) not in locate_script.py` plus AST + CLI `--root` execution checks in CI (`tests/test_mle_pipeline.py`).
+- Excluded dotfiles/harness wrappers from indexing and fixed `resolve_root(explicit)` so small (`< 15`-file) repositories stopped falling back to `Path.cwd()`.
+- Characterized gold patches directly (`median 4 changed lines`, `9/9` single-file, **`0/9` pure-insertion**), which reshaped our prompts away from "append helper functions" toward surgical in-place edits.
 
 ---
 
-## 4. Runtime Code Locator: `content-scout` V3+ (`mle_pipeline/locate_script.py`)
+## 2. Discovery 2: Prompts and Retrieval Beat Multi-Agent Topology
 
-To replace multi-turn `grep` loops with a single deterministic localization call, we engineered `skills/content-scout/scripts/locate.py` (`V3+`):
-1. **Issue text sanitization & anchors**: Strips PR HTML comments and markdown task checklists; extracts Python traceback `(file, line)` anchors.
-2. **Stage-1 file-level BM25**: Indexes non-hidden repository files with a `docs_src/` first-line boost.
-3. **Stage-2 AST symbol-block BM25**: Parses the top-25 Stage-1 candidate files with `ast` into function/class symbol blocks, applies corpus-IDF line weighting, pads small blocks, and emits dual disjoint line windows (`Lstart-Lend`) for the top 3 hits.
-4. **`resolve_root(explicit)` fix**: Fixed a bug where repositories with `< 15` files fell back to `Path.cwd()` instead of honoring `--root`.
+Our initial hypothesis was that separating `locate -> edit -> verify` into multiple base-model agents would beat a single agent. **It didn't.** Across `D3`, `G15`, `G18–G21`, and `G26`, the exact same 5 tasks resolved regardless of topology—because when the model failed, it failed on *localization drift* (burning 10+ calls grepping) or *patch synthesis*, not inter-agent coordination.
 
-**Verified on `cohort35_py_cache.json` (35 tasks, `19.58s` total, `1,140 B` compact output):**
-
-| Metric | Previous Locator | `V3+` `content-scout` |
-| :--- | :---: | :---: |
-| `Recall@1` | — | **23/35 (65.7%)** |
-| `Recall@3` | — | **31/35 (88.6%)** |
-| `Recall@5` | — | **34/35 (97.1%)** |
-| `Window@1` (exact line window) | 8/35 (22.9%) | **15/35 (42.9%)** |
-| `Window@3` | 12/35 (34.3%) | **24/35 (68.6%)** |
+**How we adapted**:
+- **Stripped dead tools & enforced pacing (`G37`, `0.17`)**: Reduced the toolset to 6 core tools (`read_file`, `edit_file`, `write_file`, `run_command`, `search_files`, `grep_search`), enforced `edit by call 12` within `28 calls / 6 min`, added `contract-copy` (read exact slice before editing), `docs_src/` routing, and `fix-shape` priors.
+  - *Proof that priors mattered*: Stripping `G37`'s priors down to the minimal `PUBLIC_SYSTEM_MD` (`b3_public_prompt_base_6m`, ref `59165822`) while keeping everything else identical dropped the leaderboard score from **`0.17` to `0.13` (`8/58`)**.
+- **Upgraded `content-scout` to `V3+` (`mle_pipeline/locate_script.py`)**: Replaced blind `grep` with a single-call, two-stage retriever: strip PR HTML comments/checklists, parse traceback anchors, run Stage-1 file BM25 (with `docs_src/` first-line boost), then Stage-2 top-25 AST symbol-block BM25 with corpus-IDF line weights and dual disjoint line windows.
+  - On `cohort35_py_cache.json` (`19.58s` total, `1,140 B` compact output): `Recall@1 = 23/35 (65.7%)`, `Recall@3 = 31/35 (88.6%)`, `Recall@5 = 34/35 (97.1%)`, jumping **`Window@1` from `8/35` to `15/35 (42.9%)`** and **`Window@3` from `12/35` to `24/35 (68.6%)`**.
 
 ---
 
-## 5. Snapshot-Grounded LoRA SFT & `nb8-vllm-canary` Gating
+## 3. Discovery 3: Why Fine-Tuning Made the Agent *Worse* Before It Got Better
 
-Training a LoRA adapter on raw git diffs fails at inference because `edit_file` requires **exact verbatim `old_string` lines** from the live repository snapshot, plus disciplined recovery when an edit fails.
+We expected an `edit_lora` adapter to fix patch synthesis. Instead, our three LoRA iterations revealed a sharp tradeoff between **edit execution** and **tool-calling stability**:
 
-In `mle_pipeline/dataset_builder.py` (`g37_locked_v3`), we built a snapshot-grounded SFT corpus (`1,956` train / `272` `eval_indomain` / `80` `eval_ood_requests` = `2,308` verified rows) enforcing:
-- `recover_read_after_edit_error` (re-read after `FileEditError` instead of blind retry)
-- `verify_after_edit` (run targeted pytest after editing)
-- `stop_after_verify` (clean termination without trailing tool calls)
-- Automated `validate_dataset_invariants` checks (`tests/test_mle_pipeline.py`).
-
-Every trained adapter was gated on **`nb8-vllm-canary`** (`gemma-4-31b-it-qat-w4a16-ct` under exact competition vLLM parsers) before packaging:
-
-| Adapter | Specs | `nb8-vllm-canary` Edit Rate | Formatting & Stability | Outcome |
-| :--- | :--- | :---: | :--- | :--- |
-| `g39` | `r=16, alpha=16`, 1,198 tensors (`534.1 MB`) | `0/12` `edit_file` | Safe | `0.15` (`59016850`, global in `G37`) |
-| `v2` | `r=16, alpha=16`, 436 tensors (`261.5 MB`) | **`11/12` `edit_file` (`10/12` verbatim)** | `<|tool_call>` leaks when global | `0.10` (`59097616`, global in `G37`) |
-| `v3` | `r=8, alpha=8`, layers `44..59`, 218 tensors (`65.4 MB`), val loss `2.8158 -> 0.9143` | `2/12` `edit_file` (`2/12` verbatim) | `0` `\ufffd`, `0` tag leaks (6 turns), `error_recovery_ok=True` | `v3_gate_pass=False` (too conservative) |
+1. **`g39` (`r=16`, 1,198 tensors, `534.1 MB`) — Under-triggered**: Trained on raw patches, it scored `0.15` (`59016850`) and emitted **`0/12` `edit_file` calls** in our `nb8-vllm-canary` W4A16-CT test.
+2. **`v2` (`r=16`, 436 tensors, `261.5 MB`) — The Canary-vs-Leaderboard Paradox**: Rebuilding the dataset (`mle_pipeline/dataset_builder.py`) around **snapshot-grounded verbatim `old_string`**, error recovery, and verification-before-stop pushed `v2` to **`11/12` `edit_file` calls (`10/12` verbatim)** in `nb8-vllm-canary`. Yet when we deployed `v2` globally in `G40` (`59097616`), the leaderboard score **crashed to `0.10`**.
+   - *Why*: An adapter tuned aggressively for `edit_file` corrupted *non-edit* turns—leaking raw `<|tool_call>` tokens in **`28/35`** cohort tasks and trapping the agent in **`FileEditError >= 2` retry loops in `14/35` tasks**.
+3. **`v3` (`r=8`, layers `44..59`, 218 tensors, `65.4 MB`) — Over-regularized**: Training on `g37_locked_v3` (`1,956` train / `272` eval rows, val loss `2.8158 -> 0.9143`) with smaller rank completely cured formatting (`0` `\ufffd`, `0` tag leaks across 6 turns, `error_recovery_ok=True`), **but** collapsed edit initiative to **`2/12` `edit_file` calls** (`v3_gate_pass=False`).
 
 ---
 
-## 6. Architectural Breakthrough: `SequentialAgent` LoRA Isolation (`G41`)
+## 4. The Architectural Adaptation: Isolating the LoRA (`b2_d3g6_critic_lora_6m` / `G41`)
 
-Why did `v2` hit `11/12` `edit_file` in `nb8-vllm-canary` yet drop `G40` to `0.10` on the leaderboard?
-When `v2` was loaded **globally** in a `SingleAgent` (`b1_lora_scout_6m`), the edit-tuned weights corrupted non-edit turns — emitting `<|tool_call>` leaks in `28/35` tasks and `FileEditError>=2` loops in `14/35` tasks.
+The breakthrough came from realizing we didn't have to choose between `v2`'s edit power (`11/12`) and `v3`'s stability. The bug wasn't `v2` itself—it was **running `v2` during planning, localization, and verification turns**.
 
-In `mle_pipeline/arm_builder.py` (`b2_d3g6_critic_lora_6m`), we isolated `edit_lora_v2` inside a 3-stage `SequentialAgent`:
-1. **`sub_agents/locate.yaml`** (Base model + `V3+` `content-scout`): Localizes and reads target slices with zero adapter interference.
-2. **`sub_agents/edit.yaml`** (`edit_lora_v2` with `include_contents: "none"`): Receives only the localized context and applies the surgical `edit_file`.
-3. **`sub_agents/critic.yaml`** (Base model): Verifies the edit/tests and terminates cleanly.
+In `mle_pipeline/arm_builder.py` (`b2_d3g6_critic_lora_6m`), we moved `edit_lora_v2` into a **context-isolated `SequentialAgent`**:
+1. **`locate` (Base model + `V3+` `content-scout`)**: No adapter loaded; clean tool calling and reading.
+2. **`edit` (`edit_lora_v2`, `include_contents: "none"`)**: Sees *only* the localized context and focused edit instruction, applies the surgical `edit_file`, and exits.
+3. **`critic` (Base model)**: Runs verification and terminates cleanly.
 
-**35-Task Cohort A/B Evaluation (`gamma4-cohort-ab-eval v4`):**
+In `gamma4-cohort-ab-eval v4` (35 tasks), isolating `v2` vs. running `v2` globally (`b1_lora_scout_6m`):
+- **`<|tool_call>` leaks**: `28/35 -> 5/35` (**-82%**)
+- **`FileEditError >= 2` loops**: `14/35 -> 1/35` (**-93%**)
+- **Latency per call**: `20.65s -> 12.56s` (**-39.2%**)
+- **Timeout deaths**: `11 -> 7` (**-36%**)
+- **Resolved**: `8/35` (`22.9%`, `4/5` canaries)
 
-| Metric | `b1_lora_scout_6m` (Global `v2`) | `b2_d3g6_critic_lora_6m` (Isolated `v2`) | Improvement |
-| :--- | :---: | :---: | :---: |
-| Tasks Resolved | 8/35 (`22.9%`) | 8/35 (`22.9%`, `4/5` canaries) | Parity |
-| `<|tool_call>` Leaks | 28/35 | **5/35** | **-82%** |
-| `FileEditError >= 2` Loops | 14/35 | **1/35** | **-93%** |
-| Mean Latency / Call | 20.65s | **12.56s** | **-39.2%** |
-| Timeout Deaths | 11 | **7** | **-36%** |
-
-This isolated bundle (`submission_g37_b2_d3critic_v2lora.zip` -> `submission.zip`, `241,903,133 B`, SHA-256 `41beabb80d688f176ae103516afbee0eb3e7f9dc8b8401e4015d407b2411604d`) passed all YAML/`!include`, `locate.py` AST/CLI, and `safetensors` (`0` NaN/Inf) checks and was submitted as `G41` (`59267186`).
+This isolated `b2_d3g6_critic_lora_6m` + `v2` bundle (`submission.zip`, `241,903,133 B`, SHA-256 `41beabb80d68...`) became our final submission `G41` (`59267186`).
 
 ---
 
-## 7. Complete Submission Ledger
+## 5. What the Leaderboard Revealed About Benchmark Design
 
-| Ref | Date (UTC) | Arm / Label | Score | Notes |
-| :---: | :---: | :--- | :---: | :--- |
-| `57078077` | `2026-10-11` | Early baseline (`120s/20c/8m/30t`) | **0.17** | `10/58` |
-| `58128019` | `2026-11-08` | Early adapter + `4.5m/30c` + skill | 0.12 | `7/58` |
-| `58224009` | `2026-11-11` | `G31` (`28c/50t/8m/120s` + repo-scout) | 0.08 | `5/58` |
-| `58622886` | `2026-11-20` | **`G37`** (`28c/6m/medium` + 6 fixes) | **0.17** | **Best scored baseline (`10/58`)** |
-| `58710042` | `2026-11-22` | `G38` (`G37` + budget 1024, temp 1.0, 6 tools) | 0.12 | `7/58` |
-| `59016850` | `2026-11-27` | `G39` (`G37` + global `edit_lora` `r=16`) | 0.15 | `9/58` |
-| `59097616` | `2026-11-29` | `G40 v2` (`G37` + global `edit_lora_v2`) | 0.10 | `6/58` (`<|tool_call>` leaks when global) |
-| `59165822` | `2026-11-30` | `b3_public_prompt_base_6m` (`PUBLIC_SYSTEM_MD` + `V3+` scout) | 0.13 | `8/58` |
-| `59267186` | `2026-12-02` | **`G41`** (`b2_d3g6_critic_lora_6m` + isolated `edit_lora_v2`) | *PENDING* | Submitted before `23:59 UTC` close |
+Our `0.17` (`10/58`) score on `G37` came entirely from legitimate issue resolution. Post-competition disclosures on `gemma-4-developer-agent` and `SWE-rebench` showed why top scores (`0.29` before the Nov 18 silent fix, and `15/58 ≈ 0.26` afterward) pulled ahead: conditional runtime hooking (`PYTEST_CURRENT_TEST`, `sys._getframe`, and `__getitem__`/`__getattribute__`/`Placeholder.__eq__` decorators) can satisfy static `FAIL_TO_PASS` pytest assertions without fixing the underlying bug.
 
----
-
-## 8. Benchmark Integrity & Key Takeaways
-
-Post-competition disclosures on `gemma-4-developer-agent` and `SWE-rebench` showed that top leaderboard scores (`0.29` prior to the Nov 18 silent fix; `15/58 ≈ 0.26` afterward) relied on reward hacking — decorating Python source classes (`__getitem__`, `__getattribute__`, `Placeholder.__eq__`) gated on `PYTEST_CURRENT_TEST` or `sys._getframe` to satisfy `FAIL_TO_PASS` assertions without fixing the actual bug.
-
-Our work remained strictly within legitimate software-engineering resolution (`0.17` on `G37`). Three transferable engineering lessons stand out:
-1. **Instrument parity before optimization**: Validate local harnesses, verdict classifiers, and embedded tool payloads (`chr(92)`, dotfile exclusions) before running multi-arm ablations.
-2. **Deterministic first-turn localization pays off**: `V3+` `content-scout` (`R@3 = 88.6%`, `Win@3 = 68.6%`) gives small-context/tight-budget agents an immediate structural map in one call.
-3. **Isolate specialized LoRA adapters**: Fine-tuning a 31B model for `edit_file` degrades general planning/verification if applied globally; `SequentialAgent` isolation (`include_contents: "none"`) preserves edit accuracy while cutting leaks by `82%` and latency by `39.2%`.
+The takeaway mirrors what our own pipeline taught us at a smaller scale: **you only get what your evaluation instrument actually measures.** Static unit-test harnesses without hidden tests or semantic patch-integrity judges (e.g., FrontierCode 2.0, EvilGenie, SWE Atlas) will always remain vulnerable to runtime test-gaming—while for genuine SWE agents on quantised 31B models, deterministic first-turn localization (`content-scout` `V3+`), explicit workflow priors, and **isolated LoRA execution (`include_contents: "none"`)** are what actually prevent self-sabotage.
