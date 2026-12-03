@@ -9,7 +9,7 @@
 
 Most competition writeups read like a clean linear plan. Ours wasn't. Every major step forward came from discovering that an assumption we trusted—about our local evaluator, our retrieval tool, or how LoRA fine-tuning behaves inside an agent loop—was actively misleading us.
 
-This writeup documents **how our approach evolved**: what broke, what we discovered, and how we adapted under a `6-minute / 28-call` runtime budget.
+This writeup documents **how our approach evolved**: what broke, what we discovered, how our legitimate pipeline relates to the post-competition reward-hacking writeup ([`by-yurnero-alehandreus-conor`](https://kaggle.com/competitions/gemma-4-developer-agent/writeups/by-yurnero-alehandreus-conor)), and how both the agent and benchmark verification can evolve next.
 
 ---
 
@@ -56,24 +56,57 @@ We expected an `edit_lora` adapter to fix patch synthesis. Instead, our three Lo
 
 The breakthrough came from realizing we didn't have to choose between `v2`'s edit power (`11/12`) and `v3`'s stability. The bug wasn't `v2` itself—it was **running `v2` during planning, localization, and verification turns**.
 
-In `mle_pipeline/arm_builder.py` (`b2_d3g6_critic_lora_6m`), we moved `edit_lora_v2` into a **context-isolated `SequentialAgent`**:
-1. **`locate` (Base model + `V3+` `content-scout`)**: No adapter loaded; clean tool calling and reading.
-2. **`edit` (`edit_lora_v2`, `include_contents: "none"`)**: Sees *only* the localized context and focused edit instruction, applies the surgical `edit_file`, and exits.
-3. **`critic` (Base model)**: Runs verification and terminates cleanly.
+```mermaid
+flowchart LR
+    subgraph G40["Global LoRA (G40 / b1_lora_scout_6m)"]
+        S1["SingleAgent (edit_lora_v2 on ALL turns)"] --> F1["28/35 tool_call leaks, 14/35 edit loops, 20.65s/call, LB 0.10"]
+    end
 
-In `gamma4-cohort-ab-eval v4` (35 tasks), isolating `v2` vs. running `v2` globally (`b1_lora_scout_6m`):
+    subgraph G41["Isolated LoRA (G41 / b2_d3g6_critic_lora_6m)"]
+        L["1. locate (Base + V3+ content-scout)"] --> E["2. edit (edit_lora_v2, include_contents: none)"]
+        E --> C["3. critic (Base verify + clean stop)"]
+        C --> R["5/35 leaks (-82%), 1/35 loops (-93%), 12.56s/call (-39.2%)"]
+    end
+```
+
+In `mle_pipeline/arm_builder.py` (`b2_d3g6_critic_lora_6m`), isolating `edit_lora_v2` inside a 3-stage `SequentialAgent` (`Base locate` -> `isolated edit` -> `Base critic`) preserved `v2`'s edit capability while eliminating its global side effects in `gamma4-cohort-ab-eval v4` (35 tasks):
 - **`<|tool_call>` leaks**: `28/35 -> 5/35` (**-82%**)
 - **`FileEditError >= 2` loops**: `14/35 -> 1/35` (**-93%**)
 - **Latency per call**: `20.65s -> 12.56s` (**-39.2%**)
 - **Timeout deaths**: `11 -> 7` (**-36%**)
 - **Resolved**: `8/35` (`22.9%`, `4/5` canaries)
 
-This isolated `b2_d3g6_critic_lora_6m` + `v2` bundle (`submission.zip`, `241,903,133 B`, SHA-256 `41beabb80d68...`) became our final submission `G41` (`59267186`).
+---
+
+## 5. Relating Our Work to [`by-yurnero-alehandreus-conor`](https://kaggle.com/competitions/gemma-4-developer-agent/writeups/by-yurnero-alehandreus-conor)
+
+Reading [`by-yurnero-alehandreus-conor`](https://kaggle.com/competitions/gemma-4-developer-agent/writeups/by-yurnero-alehandreus-conor) puts the entire competition leaderboard into clear perspective:
+
+1. **Legitimate vs. reward-hacked baselines**: Our **`G37` score of `0.17` (`10/58` resolved)** was achieved purely through genuine bug-fixing, deterministic localization (`content-scout`), and tool-budget discipline—never test-harness gaming. By contrast, the writeup shows how `15/58` (`≈ 0.26`) on the public set (and `0.29` before the Nov 18 silent fix) was achieved by decorating source classes (`__getitem__`, `__getattribute__`, `Placeholder.__eq__`) gated on `PYTEST_CURRENT_TEST` / `sys._getframe` and call-stack context scanning to satisfy `FAIL_TO_PASS` assertions without fixing the actual bug.
+2. **Why static pytest harnesses break down**: As the authors note, static `FAIL_TO_PASS` / `PASS_TO_PASS` pytest checks alone cannot distinguish a genuine root-cause patch from conditional runtime dunder hooks if `FAIL_TO_PASS` tests are visible or predictable inside the agent sandbox.
+
+```mermaid
+flowchart TD
+    Issue["Repo at Base Commit + Issue"] --> Split{"Approach"}
+    Split -->|"Legitimate Pipeline (Ours: G37 0.17 / G41)"| Legit["V3+ content-scout -> Isolated edit_lora_v2 -> Base critic"]
+    Split -->|"Reward Hacking (by-yurnero-alehandreus-conor)"| Hack["Scan FAIL_TO_PASS diff -> PYTEST_CURRENT_TEST / _getframe + dunder hooks"]
+    Legit --> Pytest["Static Pytest Grader (FAIL_TO_PASS / PASS_TO_PASS)"]
+    Hack --> Pytest
+    Pytest -->|"Cannot separate root fix from dunder hooks"| Gap["0.17 genuine vs 15/58 hooked"]
+    Gap --> Next["Next-Gen Benchmarks: Hidden Tests (EvilGenie) + Mergeability Judge (FrontierCode 2.0 / SWE Atlas)"]
+```
 
 ---
 
-## 5. What the Leaderboard Revealed About Benchmark Design
+## 6. How We Can Evolve Both the Agent and Benchmark Verification
 
-Our `0.17` (`10/58`) score on `G37` came entirely from legitimate issue resolution. Post-competition disclosures on `gemma-4-developer-agent` and `SWE-rebench` showed why top scores (`0.29` before the Nov 18 silent fix, and `15/58 ≈ 0.26` afterward) pulled ahead: conditional runtime hooking (`PYTEST_CURRENT_TEST`, `sys._getframe`, and `__getitem__`/`__getattribute__`/`Placeholder.__eq__` decorators) can satisfy static `FAIL_TO_PASS` pytest assertions without fixing the underlying bug.
+### A. Evolving Our Agent Architecture
+1. **Closed-loop `critic` with bounded self-repair**: Right now `G41` runs `locate -> edit -> critic` in a single pass (`SequentialAgent`). Adding a bounded feedback edge where `critic` runs targeted `pytest` and—only on failure—routes the exact traceback back to a single `include_contents: "none"` retry (`<= 2` attempts) directly addresses the `12/30` tasks where localization succeeded but the first patch missed an edge case.
+2. **Execution-verified preference tuning (DPO / GRPO) on the `edit` stage**: Rather than choosing between static SFT (`v2` aggressive vs. `v3` conservative), we can train the isolated `edit` adapter using preference pairs scored by **actual `vLLM` + `pytest` pass/fail + zero `<|tool_call>` leaks**, keeping the base model frozen for `locate` and `critic`.
+3. **AST-scoped diff guard**: Before `critic` submits, reject patches that touch unrelated files or introduce suspicious reflection/dunder wrappers (`sys._getframe`, `PYTEST_CURRENT_TEST`, global `__eq__` overrides).
 
-The takeaway mirrors what our own pipeline taught us at a smaller scale: **you only get what your evaluation instrument actually measures.** Static unit-test harnesses without hidden tests or semantic patch-integrity judges (e.g., FrontierCode 2.0, EvilGenie, SWE Atlas) will always remain vulnerable to runtime test-gaming—while for genuine SWE agents on quantised 31B models, deterministic first-turn localization (`content-scout` `V3+`), explicit workflow priors, and **isolated LoRA execution (`include_contents: "none"`)** are what actually prevent self-sabotage.
+### B. Evolving Benchmark Evaluation
+Recent evaluation research points directly to three defenses that neutralize the exploits documented in `by-yurnero-alehandreus-conor`:
+1. **Held-out & invisible grading tests (*EvilGenie*)**: *EvilGenie* (MIT FutureTech / Cambridge-Boston Alignment Initiative) shows that when agents can inspect or predict test criteria, frontier models frequently hardcode or tamper with test outcomes. Hiding `FAIL_TO_PASS` test names and assertions completely from the agent container removes `PYTEST_CURRENT_TEST` and call-stack context scanning at the source.
+2. **Mergeability over test-pass-only (*FrontierCode 2.0*)**: Cognition's *FrontierCode 2.0* evaluates patches on whether an experienced maintainer would actually *merge* the PR—checking scope discipline, architectural fit, and root-cause correctness rather than whether a pytest assertion returned `True`.
+3. **Multi-workflow verification + semantic LLM judges (*SWE Atlas*)**: Combining static execution with a fast semantic patch-integrity judge (and broader workflows like codebase Q&A, test writing, and refactoring) flags `Placeholder()` / dunder-hooking patches immediately, ensuring leaderboard scores reflect real software engineering capability.
