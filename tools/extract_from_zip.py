@@ -6,8 +6,8 @@ summary and the task -> graph filename mapping.
 
 Edit ZIP / WANT below, or import and call extract().
 """
-import zipfile, pathlib, json, collections, random
-Z = r"C:\Users\joshp\Downloads\gemma-4-developer-agent.zip"
+import os, zipfile, pathlib, json, collections, random
+Z = os.environ.get("COMPETITION_ZIP", "data/gemma-4-developer-agent.zip")
 zf = zipfile.ZipFile(Z)
 names = zf.namelist()
 def show(prefix, n=6):

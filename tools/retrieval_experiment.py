@@ -14,9 +14,9 @@ Resumable: appends one JSON line per task; re-running skips finished tasks.
 
 Usage:  python retrieval_experiment.py [--ids a,b,c] [--all] [--out FILE]
 """
-import argparse, collections, io, json, math, pathlib, re, tarfile, time, zipfile
+import argparse, collections, io, json, math, os, pathlib, re, tarfile, time, zipfile
 
-ZIP = r"C:\Users\joshp\Downloads\gemma-4-developer-agent.zip"
+ZIP = os.environ.get("COMPETITION_ZIP", "data/gemma-4-developer-agent.zip")
 TASKS = pathlib.Path("data/competition/tasks.jsonl")
 RERANK = pathlib.Path("data/user-datasets/gamma4-reranker-data/reranker_records.jsonl")
 

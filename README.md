@@ -1,26 +1,36 @@
 # Gemma 4 Developer Agent — Competition Engineering Repo
 
-End-to-end agent architecture, runtime code locator (`content-scout`), dataset builder, vLLM canary harness, and LoRA training/evaluation pipeline for **Google — The Gemma 4 Developer Agent Competition** (`gemma-4-developer-agent`).
+End-to-end SWE agent architecture, two-stage AST/BM25 code locator (`content-scout`), snapshot-grounded SFT dataset builder, vLLM canary harness, and LoRA isolation pipeline for [**Google — The Gemma 4 Developer Agent Competition**](https://www.kaggle.com/competitions/gemma-4-developer-agent) (`gemma-4-developer-agent`).
 
-> **Full Technical Writeup**: See [`docs/WRITEUP.md`](docs/WRITEUP.md) for the complete architectural breakdown, ablation tables, instrument diagnostics, LoRA canary gates, and postmortem.
+![Local screen vs Leaderboard divergence](docs/assets/card.png)
 
-## Key Results (Legitimate Agent Pipeline)
+> **Read the Full Technical Postmortem**: [`docs/WRITEUP.md`](docs/WRITEUP.md) covers our four measurement-instrument discoveries, retrieval and prompt ablations, the LoRA canary-vs-loop paradox, architectural LoRA isolation (`G41`), and a technical discussion in conversation with [`by-yurnero-alehandreus-conor`](https://kaggle.com/competitions/gemma-4-developer-agent/writeups/by-yurnero-alehandreus-conor).
 
-| Submission | Ref | Architecture & Key Change | Public Score |
-| :--- | :---: | :--- | :---: |
-| `G37` (Best Scored) | `58622886` | Base `gemma-4-31b-it-qat-w4a16-ct`, 28 calls, 6 min, `medium` thinking, 6 core tools + `content-scout` | **0.17** |
-| `G39` | `59016850` | `G37` + global `edit_lora` (`r=16`, 1,198 tensors) | 0.15 |
-| `b3_public_prompt_base_6m` | `59165822` | Public `system.md` (6m/28c) + `V3+` `content-scout` (`R@3=88.6%`) + base model | 0.13 |
-| `G38` | `58710042` | `G37` body + 1024 token budget, temp 1.0, 6 core tools | 0.12 |
-| `G40 v2` | `59097616` | `G37` + global `edit_lora_v2` (`11/12` NB8 `edit_file`) | 0.10 |
-| `G41` (`b2_d3g6_critic_lora_6m`) | `59267186` | `SequentialAgent`: Base `locate` (`V3+` `content-scout`) -> isolated `edit_lora_v2` -> Base `critic` | *Submitted Dec 2 (`PENDING` at close)* |
+## Key Engineering Findings
 
-## Unified Repository Structure
+- **Single-Call AST/BM25 Code Locator ([`mle_pipeline/locate_script.py`](mle_pipeline/locate_script.py))**: Two-stage file + AST symbol-block BM25 retriever achieving **`Recall@1 = 65.7%`**, **`Recall@3 = 88.6%`**, **`Recall@5 = 97.1%`**, and **`Window@3 = 68.6%`** in `~1.1 KB` compact output.
+- **Architectural LoRA Isolation ([`mle_pipeline/arm_builder.py`](mle_pipeline/arm_builder.py))**: Scoping `edit_lora_v2` exclusively to the `edit` stage of a 3-stage `SequentialAgent` (`Base locate → edit_lora_v2 → Base critic`) preserved `11/12` canary edit execution while cutting `<|tool_call>` leaks by **82%**, `FileEditError >= 2` loops by **93%**, and per-call latency by **39.2%**.
+- **Measurement-First Harness Debugging**: Caught and fixed 4 silent evaluator bugs (Python 3.13 shims, line-offset diff grading, `.adk_exec_*.py` retriever pollution, and an unescaped backslash in embedded `locate.py`).
+- **Contract-Tested Pipeline ([`tests/`](tests/))**: 24 unit & invariant tests verifying locator compilation/ranking, protected-path filtering, verbatim `old_string` uniqueness, and submission bundle packaging.
+
+## Architecture Evolution
+
+| Milestone | Arm / Spec | Core Architectural Change | Behavioral / Diagnostic Signal |
+| :--- | :--- | :--- | :--- |
+| **Base + Discipline** | `G37` | Base `gemma-4-31b-it-qat-w4a16-ct`, 6 core tools, `content-scout`, 28 calls / 6 min, `medium` thinking | Strongest single-agent base baseline; stripping priors (`b3_public_prompt_base_6m`) degraded resolution |
+| **Raw-Patch LoRA** | `G39` | `G37` + global `edit_lora` (`r=16`, 1,198 tensors) | Under-triggered (`0/12` `edit_file` in NB8 canary) |
+| **Verbatim SFT LoRA (Global)** | `G40` | `G37` + global `edit_lora_v2` (snapshot-grounded verbatim SFT) | `11/12` NB8 canary, but `28/35` tool-call leaks & `14/35` edit loops globally |
+| **Isolated LoRA (Final)** | `G41` (`b2_d3g6_critic_lora_6m`) | `SequentialAgent`: Base `locate` (`V3+` `content-scout`) → isolated `edit_lora_v2` → Base `critic` | `-82%` leaks, `-93%` edit loops, `-39.2%` latency/call (`8/35` cohort resolved) |
+
+*(Final Kaggle leaderboard standings will be added once evaluation finishes.)*
+
+## Repository Structure
 
 ```text
 ├── configs/             # Historical arm YAML configs and prompt snapshots (g23–g38)
-├── docs/                # Technical writeup, handbook, dataset audit, and historical evidence
+├── docs/                # Technical writeup, visual assets, handbook, and historical evidence
 │   ├── WRITEUP.md       # Full competition writeup & engineering postmortem
+│   ├── assets/          # High-res figures embedded in WRITEUP.md and README.md
 │   ├── HANDBOOK.md      # Engineering handbook & experiment notes
 │   ├── DATASET-REVIEW.md# SFT dataset design & invariant audit
 │   └── history/         # Archived evidence, figures, and earlier writeup drafts
@@ -32,28 +42,32 @@ End-to-end agent architecture, runtime code locator (`content-scout`), dataset b
 └── tools/               # Standalone retrieval benchmarks, miss analysis, and preflight auditors
 ```
 
-*(Large local datasets, `.safetensors` LoRA weights, and `.zip` submission bundles under `data/` and `submissions/` are excluded via `.gitignore`.)*
+*(Large local datasets, `.safetensors` LoRA weights, and `.zip` submission bundles under `data/` and `submissions/` are excluded via [`.gitignore`](.gitignore).)*
 
 ## Quickstart
 
 ```bash
 pip install -r requirements.txt
-pytest tests/test_mle_pipeline.py tests/test_arm_builder.py -q
+python -m pytest tests/test_mle_pipeline.py tests/test_arm_builder.py -q
 ```
 
-Build and validate a submission bundle locally:
+Build and validate a base-model submission bundle locally (no external weights required):
 
 ```python
 from pathlib import Path
 from mle_pipeline.arm_builder import PRESET_ARMS, materialize_arm_bundle, validate_arm_bundle
 
-spec = PRESET_ARMS["b2_d3g6_critic_lora_6m"]
+spec = PRESET_ARMS["b3_public_prompt_base_6m"]
 out_dir = Path("build_local")
 meta = materialize_arm_bundle(
     spec=spec,
     output_dir=out_dir,
-    adapter_source_dir=Path("data/gamma4-edit-lora-v2"),
+    adapter_source_dir=None,  # Or pass Path("data/gamma4-edit-lora-v2") for b2_d3g6_critic_lora_6m
     zip_output_path=Path("submissions/submission.zip"),
 )
 validate_arm_bundle(out_dir, spec)
 ```
+
+## License
+
+Released under the [MIT License](LICENSE).

@@ -653,11 +653,10 @@ if ZIP_PATH.is_file():
 
 def main() -> None:
     nb = build_notebook()
-    root = Path(r"C:\Users\joshp\OneDrive\Desktop\Gamma 4 Comp")
+    root = Path(__file__).resolve().parents[1]
     targets = [
-        root / "train_gemma4_v2_and_canary_kaggle.ipynb",
+        root / "notebooks" / "train_gemma4_v2_and_canary_kaggle.ipynb",
         root / "kernels" / "v2_train_eval" / "train_gemma4_v2_and_canary_kaggle.ipynb",
-        Path(r"C:\Users\joshp\Downloads\train_gemma4_v2_and_canary_kaggle.ipynb"),
     ]
     for path in targets:
         path.parent.mkdir(parents=True, exist_ok=True)

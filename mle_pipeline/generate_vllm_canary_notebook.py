@@ -994,8 +994,7 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     targets = [
         out_dir / "nb8_vllm_canary.ipynb",
-        _ROOT / "nb8_vllm_canary.ipynb",
-        Path(r"C:\Users\joshp\Downloads\nb8_vllm_canary.ipynb"),
+        _ROOT / "notebooks" / "nb8_vllm_canary.ipynb",
     ]
     for nb_path in targets:
         nb_path.parent.mkdir(parents=True, exist_ok=True)

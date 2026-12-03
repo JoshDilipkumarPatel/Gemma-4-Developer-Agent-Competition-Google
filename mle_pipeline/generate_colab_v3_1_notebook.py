@@ -629,10 +629,8 @@ except ImportError:
 def main() -> None:
     nb = build_colab_notebook()
     for target in (
-        _ROOT / "colab_train_gemma4_v3_1.ipynb",
+        _ROOT / "notebooks" / "colab_train_gemma4_v3_1.ipynb",
         _ROOT / "kernels" / "v3_1_train_colab" / "train_gemma4_v3_1_kaggle_colab.ipynb",
-        Path(r"C:\Users\joshp\Downloads\colab_train_gemma4_v3_1.ipynb"),
-        Path(r"C:\Users\joshp\Downloads\train_gemma4_v3_1_kaggle_colab.ipynb"),
     ):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(nb, indent=2), encoding="utf-8")
