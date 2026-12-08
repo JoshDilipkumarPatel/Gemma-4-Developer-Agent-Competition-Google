@@ -22,9 +22,9 @@ Early on, our steering wheel was wired backwards. Changes that looked better loc
 
 ![Four instrument defects](assets/fig1-four-defects.png)
 
-1. **Our local environment didn't match the grader**: Running the *known-good gold patches* through our local setup only passed a fraction of tasks compared to the official `python:3.13-slim` container. Missing `imp`/`telnetlib` shims and non-editable package installs were disguising environment errors as "agent failures."
-2. **Line-offset diff checking threw away valid fixes**: Our local diff checker compared `{file: line_numbers}` instead of actual patch content. Whenever the agent produced a byte-identical fix shifted by a few lines, our script marked it wrong—hiding real wins for dozens of runs.
-3. **The ADK harness was polluting our own retriever**: The runner dropped temporary `.adk_exec_*.py` wrapper scripts right into the repo root containing the issue prompt in `sys.argv`. Naturally, our lexical search ranked `.adk_exec_*.py` `#1` above the real source file.
+1. **Our local environment didn't match the grader (`52/129` vs. `127/129`)**: Running all 129 *known-good gold patches* through our local setup only passed **52/129** tasks compared to **127/129** in the official `python:3.13-slim` container. Missing `imp`/`telnetlib` shims and non-editable package installs were disguising environment errors as "agent failures."
+2. **Line-offset diff checking threw away valid fixes (`5/10 → 7/10`)**: Our local diff checker compared `{file: line_numbers}` instead of actual patch content. Whenever the agent produced a byte-identical fix shifted by a few lines, our script marked it wrong—hiding real wins for dozens of runs until content-level diff checking lifted local classification from `5/10` to `7/10`.
+3. **The ADK harness was polluting our own retriever (`0.518` vs. `0.383`)**: The runner dropped temporary `.adk_exec_*.py` wrapper scripts right into the repo root containing the issue prompt in `sys.argv`. Naturally, our lexical search ranked `.adk_exec_*.py` `#1` (`0.518`) above the real source file (`0.383`).
 4. **A two-byte bug silently killed retrieval for 20 runs**: An embedded 16 KB `locate.py` script had a single unescaped backslash (`SyntaxError` on line 74). Instead of crashing loudly, the agent quietly fell back to `grep`, tricking us into thinking "retrieval doesn't help" when our retriever had never even compiled once.
 
 ![Retriever pollution by .adk_exec wrapper](assets/fig4-retrieval-pollution.png)
