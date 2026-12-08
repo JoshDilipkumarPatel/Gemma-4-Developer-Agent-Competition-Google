@@ -5,6 +5,8 @@ End-to-end SWE agent architecture, two-stage AST/BM25 code locator (`content-sco
 ![Local screen vs Leaderboard divergence](docs/assets/card.png)
 
 > **Read the Full Technical Postmortem**: [`docs/WRITEUP.md`](docs/WRITEUP.md) (also submitted to the [Kaggle Paper Track](https://kaggle.com/competitions/gemma-4-developer-agent-paper/writeups/new-writeup-1794504315123)) covers our four measurement-instrument discoveries, retrieval and prompt ablations, the LoRA canary-vs-loop paradox, architectural LoRA isolation (`G41`), and a technical discussion in conversation with [`by-yurnero-alehandreus-conor`](https://kaggle.com/competitions/gemma-4-developer-agent/writeups/by-yurnero-alehandreus-conor).
+>
+> **Interactive Architecture & 3D Codebase Atlas (Live)**: [Interactive Architecture Diagram](https://joshdilipkumarpatel.github.io/Gemma-4-Developer-Agent-Competition-Google/) · [3D Atlas & Radial Dependency Map](https://joshdilipkumarpatel.github.io/Gemma-4-Developer-Agent-Competition-Google/atlas.html)
 
 ## Key Engineering Findings
 

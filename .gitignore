@@ -26,11 +26,14 @@ OLD/
 *.sqlite
 *.db
 
-# Local builds & logs
+# Local builds, logs & generated media/diagram scratch
 build_*/
 dist/
 *.egg-info/
 *.log
+.archify/
+brag-output/
+brag-output-*/
 
 # Credentials & environment secrets
 .env
